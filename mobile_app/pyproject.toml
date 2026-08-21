@@ -1,0 +1,18 @@
+[project]
+name = "horarios_pj"
+version = "0.1.0"
+description = "Gestão de Horários PJ (mobile)"
+authors = [{ name = "Lucas" }]
+requires-python = ">=3.9"
+dependencies = [
+    "flet>=0.25.0",
+]
+
+[tool.flet]
+org = "com.lucas.horariospj"
+product = "Horários PJ"
+company = "Lucas"
+copyright = "Copyright (C) 2026 Lucas"
+
+[tool.flet.app]
+path = "src"
