@@ -468,55 +468,55 @@ def main(page: ft.Page):
         rotulo = _label_por_campo(campo)
         padrao = state["config"]["horarios_padrao"].get(campo, "--:--")
 
-        lbl = ft.Text("--:--", size=26, weight=ft.FontWeight.BOLD,
-                      color=CLR_MUTED)
-        hint = ft.Text(f"padrão {padrao}", size=10, color=CLR_MUTED)
+        lbl = ft.Text("--:--", size=28, weight=ft.FontWeight.BOLD,
+                      color=CLR_MUTED, text_align=ft.TextAlign.CENTER,
+                      no_wrap=True)
+        hint = ft.Text(f"padrão {padrao}", size=10, color=CLR_MUTED,
+                       text_align=ft.TextAlign.CENTER, no_wrap=True)
         time_lbls[campo] = lbl
         time_hints[campo] = hint
 
-        play_btn = ft.Container(
-            content=ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=26,
-                            color="#FFFFFF"),
-            width=44, height=44,
-            border_radius=999,
-            bgcolor=cor,
-            alignment=ft.Alignment.CENTER,
+        header = ft.Row(
+            [
+                ft.Icon(icon, size=14, color=cor),
+                ft.Text(rotulo, size=12, color=CLR_MUTED,
+                        weight=ft.FontWeight.W_600, no_wrap=True,
+                        expand=True),
+                ft.Container(
+                    content=ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED,
+                                    color="#FFFFFF", size=18),
+                    width=32, height=32,
+                    border_radius=999,
+                    bgcolor=cor,
+                    alignment=ft.Alignment.CENTER,
+                ),
+            ],
+            spacing=6,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
-        card_ctrl = ft.Container(
-            content=ft.Row(
+        return ft.Container(
+            content=ft.Column(
                 [
-                    ft.Container(
-                        content=ft.Icon(icon, size=18, color=cor),
-                        padding=10,
-                        border_radius=999,
-                        bgcolor=cor + "22",
-                    ),
-                    ft.Column(
-                        [
-                            ft.Text(rotulo, size=12, color=CLR_MUTED,
-                                    weight=ft.FontWeight.W_600),
-                            lbl,
-                            hint,
-                        ],
-                        spacing=0,
-                        expand=True,
-                    ),
-                    play_btn,
+                    header,
+                    ft.Container(height=6),
+                    lbl,
+                    hint,
                 ],
-                spacing=12,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=0,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
             ),
-            padding=14,
+            padding=12,
             border_radius=14,
             bgcolor=CLR_SURFACE_2,
             border=borda(),
             on_click=lambda e: bater(campo),
             on_long_press=lambda e: editar_manual(campo),
             ink=True,
+            expand=True,
             tooltip="Toque para bater · segure para editar",
         )
-        return card_ctrl
 
     cartao_entrada = cartao_ponto("entrada")
     cartao_pausa = cartao_ponto("pausa_inicio")
