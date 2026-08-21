@@ -4,6 +4,7 @@ Rodar em desktop:  flet run src/main.py
 Gerar APK Android: flet build apk  (dentro de mobile_app/)
 """
 
+import csv
 import json
 import os
 from datetime import date, datetime
@@ -20,13 +21,12 @@ from horarios_core import (
 )
 
 
-KEY_REGISTROS = "horarios.registros.v1"
-KEY_CONFIG = "horarios.config.v1"
-
 DIAS_SEMANA_CURTO = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
 DIAS_SEMANA_LONGO = [
     "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"
 ]
+
+CAMPOS_HORA = ["entrada", "pausa_inicio", "pausa_fim", "saida"]
 
 # Paleta
 CLR_BG = "#0F1420"
@@ -36,42 +36,71 @@ CLR_BORDER = "#2A3145"
 CLR_TEXT = "#E7EAF2"
 CLR_MUTED = "#8B92A8"
 CLR_PRIMARY = "#6C8DFF"
-CLR_ENTRADA = "#22C55E"   # verde
-CLR_PAUSA = "#F59E0B"     # âmbar
-CLR_VOLTA = "#3B82F6"     # azul
-CLR_SAIDA = "#EF4444"     # vermelho
+CLR_ENTRADA = "#22C55E"
+CLR_PAUSA = "#F59E0B"
+CLR_VOLTA = "#3B82F6"
+CLR_SAIDA = "#EF4444"
 CLR_EXTRA = "#10B981"
 
 
-# ---------------------- Persistência ----------------------
+# ---------------------- Persistência (arquivo JSON) ----------------------
 
-def carregar_registros(page: ft.Page):
+def _storage_dir() -> Path:
+    for env in ("FLET_APP_STORAGE_DATA", "APPDATA", "XDG_DATA_HOME"):
+        v = os.environ.get(env)
+        if v:
+            p = Path(v) / "horarios_pj"
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+                return p
+            except Exception:
+                continue
+    p = Path.home() / ".horarios_pj"
     try:
-        raw = page.client_storage.get(KEY_REGISTROS)
-        if raw:
-            return json.loads(raw)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    except Exception:
+        return Path.cwd()
+
+
+def _load_json(path: Path, default):
+    if path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default
+
+
+def _save_json(path: Path, data):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
     except Exception:
         pass
-    return []
 
 
-def salvar_registros(page: ft.Page, registros):
-    page.client_storage.set(KEY_REGISTROS, json.dumps(registros, ensure_ascii=False))
+def carregar_registros(_page):
+    return _load_json(_storage_dir() / "registros.json", [])
 
 
-def carregar_config(page: ft.Page):
-    cfg = CONFIG_PADRAO.copy()
-    try:
-        raw = page.client_storage.get(KEY_CONFIG)
-        if raw:
-            cfg.update(json.loads(raw))
-    except Exception:
-        pass
+def salvar_registros(_page, registros):
+    _save_json(_storage_dir() / "registros.json", registros)
+
+
+def carregar_config(_page):
+    cfg = json.loads(json.dumps(CONFIG_PADRAO))  # deep copy
+    stored = _load_json(_storage_dir() / "config.json", {})
+    cfg.update(stored)
+    hp = dict(CONFIG_PADRAO["horarios_padrao"])
+    hp.update(cfg.get("horarios_padrao", {}))
+    cfg["horarios_padrao"] = hp
     return cfg
 
 
-def salvar_config(page: ft.Page, cfg):
-    page.client_storage.set(KEY_CONFIG, json.dumps(cfg, ensure_ascii=False))
+def salvar_config(_page, cfg):
+    _save_json(_storage_dir() / "config.json", cfg)
 
 
 # ---------------------- Utilidades ----------------------
@@ -108,46 +137,17 @@ def upsert_registro(registros, novo):
     registros.sort(key=lambda r: r.get("data", ""))
 
 
-def diretorio_export():
-    """Pasta padrão para salvar exportações (Documents no PC, storage no Android)."""
-    home = Path.home()
-    for candidato in [home / "Documents", home / "Documentos", home]:
-        try:
-            candidato.mkdir(parents=True, exist_ok=True)
-            return candidato
-        except Exception:
-            continue
-    return Path(".")
-
-
 # ---------------------- Componentes visuais ----------------------
 
 def borda(w=1, c=CLR_BORDER):
-    """Retorna uma borda em todos os lados, compatível com Flet 0.80+."""
     side = ft.BorderSide(w, c)
     return ft.Border(top=side, right=side, bottom=side, left=side)
 
 
 def card(content, padding=16, bg=CLR_SURFACE):
     return ft.Container(
-        content=content,
-        padding=padding,
-        border_radius=16,
-        bgcolor=bg,
-        border=borda(),
-    )
-
-
-def stat(label, valor, cor=CLR_TEXT, size_valor=18):
-    return ft.Column(
-        [
-            ft.Text(label, size=11, color=CLR_MUTED,
-                    weight=ft.FontWeight.W_500),
-            ft.Text(valor, size=size_valor, color=cor,
-                    weight=ft.FontWeight.BOLD),
-        ],
-        spacing=2,
-        horizontal_alignment=ft.CrossAxisAlignment.START,
+        content=content, padding=padding, border_radius=16,
+        bgcolor=bg, border=borda(),
     )
 
 
@@ -170,11 +170,7 @@ def main(page: ft.Page):
     page.padding = 0
     page.window_width = 430
     page.window_height = 820
-    page.fonts = {}
-    page.theme = ft.Theme(
-        color_scheme_seed=CLR_PRIMARY,
-        use_material3=True,
-    )
+    page.theme = ft.Theme(color_scheme_seed=CLR_PRIMARY, use_material3=True)
 
     state = {
         "registros": carregar_registros(page),
@@ -192,134 +188,6 @@ def main(page: ft.Page):
             behavior=ft.SnackBarBehavior.FLOATING,
         ))
 
-    # ============================================================
-    #                   ABA HOJE
-    # ============================================================
-    lbl_data = ft.Text(size=15, weight=ft.FontWeight.W_600, color=CLR_TEXT)
-    lbl_data_sub = ft.Text(size=11, color=CLR_MUTED)
-
-    campos_ponto = {
-        "entrada": ft.TextField(label="Entrada", hint_text="HH:MM",
-                                border_color=CLR_BORDER, dense=True),
-        "pausa_inicio": ft.TextField(label="Pausa início", hint_text="HH:MM",
-                                     border_color=CLR_BORDER, dense=True),
-        "pausa_fim": ft.TextField(label="Pausa fim", hint_text="HH:MM",
-                                  border_color=CLR_BORDER, dense=True),
-        "saida": ft.TextField(label="Saída", hint_text="HH:MM",
-                              border_color=CLR_BORDER, dense=True),
-    }
-    for tf in campos_ponto.values():
-        tf.width = None
-        tf.expand = True
-    campo_obs = ft.TextField(label="Observação", multiline=True,
-                             min_lines=1, max_lines=3, border_color=CLR_BORDER)
-
-    lbl_trab_dia = ft.Text("00:00", size=48, weight=ft.FontWeight.BOLD,
-                           color=CLR_TEXT)
-    lbl_trab_sub = ft.Text("Trabalhado hoje", size=12, color=CLR_MUTED)
-    lbl_contrato_dia = ft.Text("00:00", size=16, weight=ft.FontWeight.BOLD,
-                               color=CLR_TEXT)
-    lbl_extras_dia = ft.Text("00:00", size=16, weight=ft.FontWeight.BOLD,
-                             color=CLR_EXTRA)
-
-    # Botões de ponto — mostram o horário já batido
-    def botao_ponto(label, campo, icon, cor):
-        subtitulo = ft.Text("--:--", size=14, weight=ft.FontWeight.BOLD,
-                            color=CLR_MUTED)
-
-        def on_click(_):
-            bater(campo)
-
-        container = ft.Container(
-            content=ft.Column(
-                [
-                    ft.Row(
-                        [
-                            ft.Container(
-                                content=ft.Icon(icon, size=18, color=cor),
-                                padding=8,
-                                border_radius=999,
-                                bgcolor=cor + "22",
-                            ),
-                            ft.Text(label, size=13, color=CLR_TEXT,
-                                    weight=ft.FontWeight.W_600),
-                        ],
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    subtitulo,
-                ],
-                spacing=10,
-            ),
-            padding=14,
-            border_radius=14,
-            bgcolor=CLR_SURFACE_2,
-            border=borda(),
-            ink=True,
-            on_click=on_click,
-            expand=True,
-        )
-        return container, subtitulo
-
-    btn_entrada_c, btn_entrada_sub = botao_ponto("Entrada", "entrada",
-                                                  ft.Icons.LOGIN_ROUNDED,
-                                                  CLR_ENTRADA)
-    btn_pausa_c, btn_pausa_sub = botao_ponto("Pausa", "pausa_inicio",
-                                              ft.Icons.PAUSE_CIRCLE_ROUNDED,
-                                              CLR_PAUSA)
-    btn_volta_c, btn_volta_sub = botao_ponto("Volta", "pausa_fim",
-                                              ft.Icons.PLAY_CIRCLE_ROUNDED,
-                                              CLR_VOLTA)
-    btn_saida_c, btn_saida_sub = botao_ponto("Saída", "saida",
-                                              ft.Icons.LOGOUT_ROUNDED,
-                                              CLR_SAIDA)
-
-    # Manual editor colapsável
-    editor_manual = ft.Container(
-        content=ft.Column(
-            [
-                ft.Row([campos_ponto["entrada"], campos_ponto["pausa_inicio"]],
-                       spacing=8),
-                ft.Row([campos_ponto["pausa_fim"], campos_ponto["saida"]],
-                       spacing=8),
-                campo_obs,
-                ft.Row(
-                    [
-                        ft.OutlinedButton(
-                            "Limpar dia",
-                            icon=ft.Icons.DELETE_OUTLINE,
-                            on_click=lambda e: limpar_dia(),
-                            expand=True,
-                        ),
-                        ft.FilledButton(
-                            "Salvar",
-                            icon=ft.Icons.SAVE_ROUNDED,
-                            on_click=lambda e: salvar_dia(),
-                            expand=True,
-                        ),
-                    ],
-                    spacing=8,
-                ),
-            ],
-            spacing=10,
-        ),
-        visible=False,
-    )
-
-    def toggle_editor(_):
-        editor_manual.visible = not editor_manual.visible
-        btn_toggle_editor.icon = (ft.Icons.EXPAND_LESS_ROUNDED
-                                  if editor_manual.visible
-                                  else ft.Icons.EXPAND_MORE_ROUNDED)
-        page.update()
-
-    btn_toggle_editor = ft.TextButton(
-        "Ajuste manual",
-        icon=ft.Icons.EXPAND_MORE_ROUNDED,
-        on_click=toggle_editor,
-    )
-
-    # -------- lógica hoje --------
     def registro_do_dia():
         reg = achar_registro(state["registros"], state["data_atual"])
         if reg:
@@ -334,33 +202,164 @@ def main(page: ft.Page):
             "horas_contrato_override": "",
         }
 
-    def _sub(txt):
-        return txt if txt else "--:--"
+    # ============================================================
+    #                   ABA HOJE
+    # ============================================================
+    lbl_data = ft.Text(size=15, weight=ft.FontWeight.W_600, color=CLR_TEXT)
+    lbl_data_sub = ft.Text(size=11, color=CLR_MUTED)
 
-    def sync_campos_do_dia():
+    lbl_trab_dia = ft.Text("00:00", size=48, weight=ft.FontWeight.BOLD,
+                           color=CLR_TEXT)
+    lbl_trab_sub = ft.Text("Trabalhado hoje", size=12, color=CLR_MUTED)
+    lbl_contrato_dia = ft.Text("00:00", size=16, weight=ft.FontWeight.BOLD,
+                               color=CLR_TEXT)
+    lbl_extras_dia = ft.Text("00:00", size=16, weight=ft.FontWeight.BOLD,
+                             color=CLR_EXTRA)
+
+    campo_obs = ft.TextField(
+        label="Observação", multiline=True, min_lines=1, max_lines=3,
+        border_color=CLR_BORDER,
+        on_change=lambda e: alterar_obs(e.control.value),
+    )
+
+    # ------------- botões-cartão de ponto -------------
+    time_fields = {}  # campo -> TextField editável
+
+    def _cor_por_campo(campo):
+        return {
+            "entrada": CLR_ENTRADA, "pausa_inicio": CLR_PAUSA,
+            "pausa_fim": CLR_VOLTA, "saida": CLR_SAIDA,
+        }[campo]
+
+    def _icone_por_campo(campo):
+        return {
+            "entrada": ft.Icons.LOGIN_ROUNDED,
+            "pausa_inicio": ft.Icons.PAUSE_CIRCLE_ROUNDED,
+            "pausa_fim": ft.Icons.PLAY_CIRCLE_ROUNDED,
+            "saida": ft.Icons.LOGOUT_ROUNDED,
+        }[campo]
+
+    def _label_por_campo(campo):
+        return {
+            "entrada": "Entrada", "pausa_inicio": "Pausa",
+            "pausa_fim": "Volta", "saida": "Saída",
+        }[campo]
+
+    def bater(campo):
+        hora = agora_hm()
+        _alterar_valor(campo, hora)
+        toast(f"{_label_por_campo(campo)} registrada às {hora}")
+
+    def alterar_obs(valor):
         reg = registro_do_dia()
-        for k, tf in campos_ponto.items():
-            tf.value = reg.get(k, "") or ""
-        campo_obs.value = reg.get("observacao", "") or ""
-        lbl_data.value = data_por_extenso(state["data_atual"])
-        lbl_data_sub.value = "Toque no calendário para trocar de data"
+        reg["observacao"] = (valor or "").strip()
+        upsert_registro(state["registros"], reg)
+        salvar_registros(page, state["registros"])
+        _sync_dashboard_dia()
 
+    def _alterar_valor(campo, valor):
+        valor = (valor or "").strip()
+        if valor:
+            try:
+                parse_hora(valor)
+            except ValueError as ex:
+                toast(str(ex), ok=False)
+                return
+        reg = registro_do_dia()
+        reg[campo] = valor
+        upsert_registro(state["registros"], reg)
+        salvar_registros(page, state["registros"])
+        # atualiza o campo visualmente
+        tf = time_fields[campo]
+        if tf.value != valor:
+            tf.value = valor
+        _sync_dashboard_dia()
+        atualizar_lista_mes()
+
+    def cartao_ponto(campo):
+        cor = _cor_por_campo(campo)
+        icon = _icone_por_campo(campo)
+        rotulo = _label_por_campo(campo)
+
+        tf = ft.TextField(
+            value="",
+            hint_text=state["config"]["horarios_padrao"].get(campo, "--:--"),
+            border=ft.InputBorder.NONE,
+            text_size=22,
+            text_style=ft.TextStyle(weight=ft.FontWeight.BOLD, color=CLR_TEXT),
+            hint_style=ft.TextStyle(color=CLR_MUTED,
+                                    weight=ft.FontWeight.W_500),
+            content_padding=ft.Padding(left=0, right=0, top=6, bottom=0),
+            on_blur=lambda e: _alterar_valor(campo, e.control.value),
+            on_submit=lambda e: _alterar_valor(campo, e.control.value),
+        )
+        time_fields[campo] = tf
+
+        botao_agora = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(ft.Icons.ACCESS_TIME_ROUNDED, size=14, color=cor),
+                    ft.Text("agora", size=11, color=cor,
+                            weight=ft.FontWeight.BOLD),
+                ],
+                spacing=4,
+                tight=True,
+            ),
+            padding=ft.Padding(left=8, right=8, top=4, bottom=4),
+            border_radius=999,
+            bgcolor=cor + "22",
+            on_click=lambda e: bater(campo),
+            ink=True,
+            tooltip="Registrar horário atual",
+        )
+
+        return card(
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Container(
+                                content=ft.Icon(icon, size=16, color=cor),
+                                padding=6,
+                                border_radius=999,
+                                bgcolor=cor + "22",
+                            ),
+                            ft.Text(rotulo, size=13, color=CLR_TEXT,
+                                    weight=ft.FontWeight.W_600),
+                            ft.Container(expand=True),
+                            botao_agora,
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    tf,
+                ],
+                spacing=2,
+            ),
+            padding=12,
+            bg=CLR_SURFACE_2,
+        )
+
+    cartao_entrada = cartao_ponto("entrada")
+    cartao_pausa = cartao_ponto("pausa_inicio")
+    cartao_volta = cartao_ponto("pausa_fim")
+    cartao_saida = cartao_ponto("saida")
+    for c in (cartao_entrada, cartao_pausa, cartao_volta, cartao_saida):
+        c.expand = True
+
+    # -------- lógica dashboard --------
+    def _sync_dashboard_dia():
+        reg = registro_do_dia()
         c = calcular_registro(reg, state["config"])
         lbl_trab_dia.value = fmt_horas(c["horas_trab"])
         lbl_contrato_dia.value = fmt_horas(c["horas_contrato"])
         lbl_extras_dia.value = fmt_horas(c["horas_extras"])
-
-        btn_entrada_sub.value = _sub(reg.get("entrada", ""))
-        btn_pausa_sub.value = _sub(reg.get("pausa_inicio", ""))
-        btn_volta_sub.value = _sub(reg.get("pausa_fim", ""))
-        btn_saida_sub.value = _sub(reg.get("saida", ""))
-
-        for lbl, val in [(btn_entrada_sub, reg.get("entrada")),
-                         (btn_pausa_sub, reg.get("pausa_inicio")),
-                         (btn_volta_sub, reg.get("pausa_fim")),
-                         (btn_saida_sub, reg.get("saida"))]:
-            lbl.color = CLR_TEXT if val else CLR_MUTED
-
+        lbl_data.value = data_por_extenso(state["data_atual"])
+        lbl_data_sub.value = "Toque no calendário para trocar de data"
+        for k, tf in time_fields.items():
+            tf.value = reg.get(k, "") or ""
+            tf.hint_text = state["config"]["horarios_padrao"].get(k, "--:--")
+        campo_obs.value = reg.get("observacao", "") or ""
         page.update()
 
     def escolher_data(_):
@@ -368,7 +367,7 @@ def main(page: ft.Page):
             d = ev.control.value
             if d:
                 state["data_atual"] = d.strftime("%Y-%m-%d")
-                sync_campos_do_dia()
+                _sync_dashboard_dia()
         dp = ft.DatePicker(
             first_date=datetime(2020, 1, 1),
             last_date=datetime(2100, 12, 31),
@@ -377,107 +376,28 @@ def main(page: ft.Page):
         )
         page.open(dp)
 
-    def bater(campo):
-        try:
-            _ = datetime.strptime(state["data_atual"], "%Y-%m-%d")
-        except Exception:
-            toast("Data inválida.", ok=False)
-            return
+    def preencher_padrao(_):
+        cfg = state["config"]["horarios_padrao"]
         reg = registro_do_dia()
-        reg[campo] = agora_hm()
+        for campo in CAMPOS_HORA:
+            reg[campo] = cfg.get(campo, "")
         upsert_registro(state["registros"], reg)
         salvar_registros(page, state["registros"])
-        sync_campos_do_dia()
+        _sync_dashboard_dia()
         atualizar_lista_mes()
-        rotulo = {"entrada": "Entrada", "pausa_inicio": "Pausa",
-                  "pausa_fim": "Volta", "saida": "Saída"}[campo]
-        toast(f"{rotulo} registrada às {reg[campo]}")
+        toast("Dia preenchido com o horário padrão.")
 
-    def salvar_dia():
+    def limpar_dia(_):
         reg = registro_do_dia()
-        for k, tf in campos_ponto.items():
-            v = (tf.value or "").strip()
-            if v:
-                try:
-                    parse_hora(v)
-                except ValueError as ex:
-                    toast(str(ex), ok=False)
-                    return
-            reg[k] = v
-        reg["observacao"] = (campo_obs.value or "").strip()
-        upsert_registro(state["registros"], reg)
-        salvar_registros(page, state["registros"])
-        sync_campos_do_dia()
-        atualizar_lista_mes()
-        toast("Registro salvo.")
-
-    def limpar_dia():
-        reg = registro_do_dia()
-        for k in ("entrada", "pausa_inicio", "pausa_fim", "saida", "observacao"):
+        for k in CAMPOS_HORA + ["observacao"]:
             reg[k] = ""
         upsert_registro(state["registros"], reg)
         salvar_registros(page, state["registros"])
-        sync_campos_do_dia()
+        _sync_dashboard_dia()
         atualizar_lista_mes()
-        toast("Registro limpo.")
+        toast("Dia limpo.")
 
-    aba_hoje = ft.Container(
-        content=ft.Column(
-            [
-                # Header data
-                ft.Row(
-                    [
-                        ft.Column([lbl_data, lbl_data_sub], spacing=2,
-                                  expand=True),
-                        ft.IconButton(
-                            ft.Icons.CALENDAR_MONTH_ROUNDED,
-                            on_click=escolher_data,
-                            tooltip="Trocar data",
-                            icon_color=CLR_PRIMARY,
-                        ),
-                    ],
-                ),
-                # Card do totalizador
-                card(
-                    ft.Column(
-                        [
-                            ft.Column(
-                                [lbl_trab_dia, lbl_trab_sub],
-                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                                spacing=0,
-                            ),
-                            ft.Divider(height=1, color=CLR_BORDER),
-                            ft.Row(
-                                [
-                                    stat("Contrato", "", size_valor=16),
-                                    stat("Extras", "", cor=CLR_EXTRA,
-                                         size_valor=16),
-                                ],
-                                alignment=ft.MainAxisAlignment.SPACE_AROUND,
-                            ),
-                        ],
-                        spacing=12,
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    padding=20,
-                ),
-                # Grade 2x2 de botões
-                ft.Row([btn_entrada_c, btn_pausa_c], spacing=10),
-                ft.Row([btn_volta_c, btn_saida_c], spacing=10),
-                # Editor manual (colapsável)
-                btn_toggle_editor,
-                editor_manual,
-            ],
-            spacing=14,
-            scroll=ft.ScrollMode.AUTO,
-        ),
-        padding=16,
-        expand=True,
-    )
-
-    # Substituir os labels vazios do card por labels ligados aos valores reais.
-    # Refazer o card do totalizador com referências corretas:
-    aba_hoje.content.controls[1] = card(
+    card_totalizador = card(
         ft.Column(
             [
                 ft.Column(
@@ -518,6 +438,50 @@ def main(page: ft.Page):
         padding=20,
     )
 
+    aba_hoje = ft.Container(
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Column([lbl_data, lbl_data_sub], spacing=2,
+                                  expand=True),
+                        ft.IconButton(
+                            ft.Icons.CALENDAR_MONTH_ROUNDED,
+                            on_click=escolher_data,
+                            tooltip="Trocar data",
+                            icon_color=CLR_PRIMARY,
+                        ),
+                    ],
+                ),
+                card_totalizador,
+                ft.Row([cartao_entrada, cartao_pausa], spacing=10),
+                ft.Row([cartao_volta, cartao_saida], spacing=10),
+                ft.Row(
+                    [
+                        ft.OutlinedButton(
+                            "Preencher padrão",
+                            icon=ft.Icons.AUTO_FIX_HIGH_ROUNDED,
+                            on_click=preencher_padrao,
+                            expand=True,
+                        ),
+                        ft.OutlinedButton(
+                            "Limpar dia",
+                            icon=ft.Icons.DELETE_OUTLINE_ROUNDED,
+                            on_click=limpar_dia,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=8,
+                ),
+                campo_obs,
+            ],
+            spacing=14,
+            scroll=ft.ScrollMode.AUTO,
+        ),
+        padding=16,
+        expand=True,
+    )
+
     # ============================================================
     #                   ABA MÊS
     # ============================================================
@@ -555,7 +519,7 @@ def main(page: ft.Page):
 
     def carregar_data_no_editor(data_iso):
         state["data_atual"] = data_iso
-        sync_campos_do_dia()
+        _sync_dashboard_dia()
         selecionar_aba(0)
 
     def _card_metrica(label, valor_widget, sub_widget=None):
@@ -566,9 +530,7 @@ def main(page: ft.Page):
         ]
         if sub_widget:
             col.append(sub_widget)
-        return card(
-            ft.Column(col, spacing=2), padding=14, bg=CLR_SURFACE_2,
-        )
+        return card(ft.Column(col, spacing=2), padding=14, bg=CLR_SURFACE_2)
 
     def atualizar_lista_mes():
         preencher_dropdown_meses()
@@ -686,11 +648,8 @@ def main(page: ft.Page):
                                   else CLR_SAIDA if res["saldo"] < 0
                                   else CLR_TEXT)
         lbl_metric_extras.value = fmt_horas(res["extras"])
-        if vh > 0:
-            lbl_metric_valor.value = f"R$ {valor_extras:,.2f}"
-        else:
-            lbl_metric_valor.value = "defina R$/h em Ajustes"
-
+        lbl_metric_valor.value = (f"R$ {valor_extras:,.2f}" if vh > 0
+                                  else "defina R$/h em Ajustes")
         page.update()
 
     dd_mes.on_change = lambda e: (state.__setitem__("mes_atual", dd_mes.value)
@@ -710,7 +669,6 @@ def main(page: ft.Page):
                     ],
                     spacing=8,
                 ),
-                # Grade de métricas 2x2
                 ft.Row(
                     [
                         _card_metrica("Trabalhado", lbl_metric_trab),
@@ -726,8 +684,7 @@ def main(page: ft.Page):
                     ],
                     spacing=8,
                 ),
-                ft.Text("Dias do mês", size=13,
-                        color=CLR_MUTED,
+                ft.Text("Dias do mês", size=13, color=CLR_MUTED,
                         weight=ft.FontWeight.W_500),
                 lista_mes,
             ],
@@ -737,8 +694,6 @@ def main(page: ft.Page):
         padding=16,
         expand=True,
     )
-
-    # Aplicar expand nas colunas de métrica
     for row in (aba_mes.content.controls[1], aba_mes.content.controls[2]):
         for c in row.controls:
             c.expand = True
@@ -758,6 +713,16 @@ def main(page: ft.Page):
     chks_dias = [ft.Checkbox(label=nm, fill_color=CLR_PRIMARY)
                  for nm in DIAS_SEMANA_CURTO]
 
+    tf_padrao_entrada = ft.TextField(label="Entrada", border_color=CLR_BORDER,
+                                     hint_text="HH:MM", expand=True)
+    tf_padrao_pausa_i = ft.TextField(label="Pausa início",
+                                     border_color=CLR_BORDER,
+                                     hint_text="HH:MM", expand=True)
+    tf_padrao_pausa_f = ft.TextField(label="Volta", border_color=CLR_BORDER,
+                                     hint_text="HH:MM", expand=True)
+    tf_padrao_saida = ft.TextField(label="Saída", border_color=CLR_BORDER,
+                                   hint_text="HH:MM", expand=True)
+
     def sync_form_config():
         cfg = state["config"]
         tf_horas_dia.value = str(cfg.get("horas_contratuais_dia", 8.0))
@@ -765,6 +730,11 @@ def main(page: ft.Page):
         tf_mult.value = str(cfg.get("multiplicador_extra", 1.5))
         for i, chk in enumerate(chks_dias):
             chk.value = i in cfg.get("dias_uteis", [])
+        hp = cfg.get("horarios_padrao", {})
+        tf_padrao_entrada.value = hp.get("entrada", "")
+        tf_padrao_pausa_i.value = hp.get("pausa_inicio", "")
+        tf_padrao_pausa_f.value = hp.get("pausa_fim", "")
+        tf_padrao_saida.value = hp.get("saida", "")
         page.update()
 
     def salvar_cfg(_):
@@ -776,9 +746,21 @@ def main(page: ft.Page):
         except ValueError:
             toast("Valores inválidos.", ok=False)
             return
+        for tf, chave in [(tf_padrao_entrada, "entrada"),
+                          (tf_padrao_pausa_i, "pausa_inicio"),
+                          (tf_padrao_pausa_f, "pausa_fim"),
+                          (tf_padrao_saida, "saida")]:
+            v = (tf.value or "").strip()
+            if v:
+                try:
+                    parse_hora(v)
+                except ValueError as ex:
+                    toast(f"{chave}: {ex}", ok=False)
+                    return
+            state["config"]["horarios_padrao"][chave] = v
         salvar_config(page, state["config"])
         atualizar_lista_mes()
-        sync_campos_do_dia()
+        _sync_dashboard_dia()
         toast("Configuração salva.")
 
     def exportar(_):
@@ -832,15 +814,17 @@ def main(page: ft.Page):
             "gerado_em": datetime.now().isoformat(timespec="seconds"),
         }
 
-        # JSON
-        pasta = diretorio_export()
+        pasta = _storage_dir()
+        for cand in [Path.home() / "Documents", Path.home() / "Documentos"]:
+            if cand.exists():
+                pasta = cand
+                break
         nome = f"horarios_{date.today().strftime('%Y%m%d_%H%M%S')}"
         json_path = pasta / f"{nome}.json"
         csv_path = pasta / f"{nome}.csv"
         try:
             with open(json_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2, ensure_ascii=False)
-            import csv
             if dados:
                 with open(csv_path, "w", newline="", encoding="utf-8") as f:
                     w = csv.DictWriter(f, fieldnames=list(dados[0].keys()))
@@ -858,7 +842,7 @@ def main(page: ft.Page):
                 state["registros"] = []
                 salvar_registros(page, [])
                 atualizar_lista_mes()
-                sync_campos_do_dia()
+                _sync_dashboard_dia()
                 toast("Todos os registros foram apagados.")
             page.close(dlg)
 
@@ -887,6 +871,24 @@ def main(page: ft.Page):
                             tf_horas_dia,
                             ft.Text("Dias úteis", size=12, color=CLR_MUTED),
                             ft.Row(chks_dias, wrap=True, spacing=4),
+                        ],
+                        spacing=10,
+                    ),
+                ),
+                card(
+                    ft.Column(
+                        [
+                            secao_titulo(ft.Icons.SCHEDULE_ROUNDED,
+                                         "Horário padrão da empresa"),
+                            ft.Text(
+                                "Usado como sugestão nos cartões de ponto e "
+                                "no botão 'Preencher padrão'.",
+                                size=12, color=CLR_MUTED,
+                            ),
+                            ft.Row([tf_padrao_entrada, tf_padrao_pausa_i],
+                                   spacing=8),
+                            ft.Row([tf_padrao_pausa_f, tf_padrao_saida],
+                                   spacing=8),
                         ],
                         spacing=10,
                     ),
@@ -941,7 +943,7 @@ def main(page: ft.Page):
     )
 
     # ============================================================
-    #                   Layout final + NavigationBar
+    #                   Layout + NavigationBar
     # ============================================================
     abas = [aba_hoje, aba_mes, aba_config]
     body = ft.Container(content=abas[0], expand=True, bgcolor=CLR_BG)
@@ -970,7 +972,7 @@ def main(page: ft.Page):
 
     # Inicialização
     sync_form_config()
-    sync_campos_do_dia()
+    _sync_dashboard_dia()
     atualizar_lista_mes()
 
 

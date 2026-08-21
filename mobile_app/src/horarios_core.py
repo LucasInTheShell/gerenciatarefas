@@ -8,6 +8,12 @@ CONFIG_PADRAO = {
     "valor_hora": 0.0,
     "multiplicador_extra": 1.5,
     "dias_uteis": [0, 1, 2, 3, 4],  # 0=segunda ... 6=domingo
+    "horarios_padrao": {
+        "entrada": "07:45",
+        "pausa_inicio": "11:00",
+        "pausa_fim": "12:30",
+        "saida": "17:30",
+    },
 }
 
 
