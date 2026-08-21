@@ -21,6 +21,12 @@ pip install -r requirements.txt
 python project.py
 ```
 
+## 📱 App mobile (APK Android)
+
+Também há uma versão mobile em Flet dentro de `mobile_app/`.
+Veja `mobile_app/README.md` para rodar e gerar o APK
+(`flet build apk` local ou via GitHub Actions em `.github/workflows/build-apk.yml`).
+
 ## 🕒 Gestão de Horários PJ (`gestao_horarios.py`)
 
 App para quem trabalha como PJ com jornada contratual e cobra hora extra.
