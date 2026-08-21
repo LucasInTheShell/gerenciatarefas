@@ -318,8 +318,7 @@ def main(page: ft.Page):
     def carregar_data_no_editor(data_iso):
         state["data_atual"] = data_iso
         sync_campos_do_dia()
-        tabs.selected_index = 0
-        page.update()
+        selecionar_aba(0)
 
     def atualizar_lista_mes():
         preencher_dropdown_meses()
@@ -604,17 +603,25 @@ def main(page: ft.Page):
     )
 
     # ============ Layout ============
-    tabs = ft.Tabs(
+    abas = [aba_hoje, aba_mes, aba_config]
+    body = ft.Container(content=abas[0], expand=True)
+
+    def selecionar_aba(i):
+        body.content = abas[i]
+        page.navigation_bar.selected_index = i
+        page.update()
+
+    page.navigation_bar = ft.NavigationBar(
         selected_index=0,
-        expand=True,
-        tabs=[
-            ft.Tab(label="Hoje", icon=ft.Icons.TODAY, content=aba_hoje),
-            ft.Tab(label="Mês", icon=ft.Icons.CALENDAR_VIEW_MONTH, content=aba_mes),
-            ft.Tab(label="Ajustes", icon=ft.Icons.SETTINGS, content=aba_config),
+        destinations=[
+            ft.NavigationBarDestination(icon=ft.Icons.TODAY, label="Hoje"),
+            ft.NavigationBarDestination(icon=ft.Icons.CALENDAR_VIEW_MONTH, label="Mês"),
+            ft.NavigationBarDestination(icon=ft.Icons.SETTINGS, label="Ajustes"),
         ],
+        on_change=lambda e: selecionar_aba(e.control.selected_index),
     )
 
-    page.add(tabs)
+    page.add(body)
 
     # Inicialização
     sync_form_config()
