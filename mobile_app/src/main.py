@@ -670,7 +670,7 @@ def main(page: ft.Page):
                         spacing=8,
                     ),
                     padding=40,
-                    alignment=ft.alignment.center,
+                    alignment=ft.Alignment.CENTER,
                 )
             )
 
