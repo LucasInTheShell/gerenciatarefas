@@ -122,13 +122,19 @@ def diretorio_export():
 
 # ---------------------- Componentes visuais ----------------------
 
+def borda(w=1, c=CLR_BORDER):
+    """Retorna uma borda em todos os lados, compatível com Flet 0.80+."""
+    side = ft.BorderSide(w, c)
+    return ft.Border(top=side, right=side, bottom=side, left=side)
+
+
 def card(content, padding=16, bg=CLR_SURFACE):
     return ft.Container(
         content=content,
         padding=padding,
         border_radius=16,
         bgcolor=bg,
-        border=ft.border.all(1, CLR_BORDER),
+        border=borda(),
     )
 
 
@@ -248,7 +254,7 @@ def main(page: ft.Page):
             padding=14,
             border_radius=14,
             bgcolor=CLR_SURFACE_2,
-            border=ft.border.all(1, CLR_BORDER),
+            border=borda(),
             ink=True,
             on_click=on_click,
             expand=True,
@@ -644,7 +650,7 @@ def main(page: ft.Page):
                 padding=12,
                 border_radius=12,
                 bgcolor=CLR_SURFACE,
-                border=ft.border.all(1, CLR_BORDER),
+                border=borda(),
                 on_click=lambda e, iso=r["data"]: carregar_data_no_editor(iso),
                 ink=True,
             )
