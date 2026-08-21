@@ -72,6 +72,61 @@ Se não quiser configurar Flutter localmente, dá pra rodar o build no
 GitHub Actions. Peça pra mim adicionar um workflow `.github/workflows/build-apk.yml`
 que compila o APK a cada push e disponibiliza como artifact para download.
 
+## Importar / Exportar
+
+Na aba **Ajustes → Dados** há quatro botões:
+
+- **Exportar registros** — salva `horarios_<timestamp>.json` e `.csv` na
+  pasta Documentos.
+- **Importar registros** — abre um diálogo onde você pode colar um JSON
+  ou CSV, ou tocar em "Carregar arquivo" para ler `horarios_import.json`
+  (ou `.csv`, ou `horarios_template.json`) da pasta Documentos. Marque
+  "Substituir todos os registros" se quiser trocar tudo em vez de mesclar
+  por data.
+- **Baixar template** — gera `horarios_template.json` e `.csv` na pasta
+  Documentos com 3 registros de exemplo. Use como base para importar.
+- **Apagar tudo** — remove todos os registros do aparelho.
+
+### Formato do template
+
+JSON:
+```json
+{
+  "registros": [
+    {
+      "data": "2026-08-24",
+      "entrada": "07:45",
+      "pausa_inicio": "11:00",
+      "pausa_fim": "12:30",
+      "saida": "17:30",
+      "observacao": ""
+    }
+  ]
+}
+```
+
+CSV (cabeçalho na primeira linha):
+```csv
+data,entrada,pausa_inicio,pausa_fim,saida,observacao
+2026-08-24,07:45,11:00,12:30,17:30,
+```
+
+Regras: `data` no formato `AAAA-MM-DD` (obrigatório), horários no formato
+`HH:MM` (podem ficar em branco). Datas duplicadas: se você desmarcar
+"Substituir", a versão nova vence.
+
+## Testes
+
+```bash
+cd mobile_app
+python tests/test_smoke.py
+```
+
+Cobre: cálculo de horas, parser de horário, storage, boot completo da UI
+com clique/long-press nos 4 cards, troca de abas, geração e re-parse do
+template, validação de erros do importador, merge x replace e o fluxo
+inteiro de importar via arquivo.
+
 ## Onde os dados ficam guardados
 
 O app grava tudo no `client_storage` do próprio celular (arquivo interno

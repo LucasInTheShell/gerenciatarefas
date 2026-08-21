@@ -172,12 +172,194 @@ def _cards_de_ponto(page):
     return achados
 
 
+def test_template_json_e_csv_sao_reimportaveis():
+    j = main.gerar_template_json()
+    c = main.gerar_template_csv()
+    regs_j = main.parse_importacao(j)
+    regs_c = main.parse_importacao(c)
+    assert len(regs_j) == len(main.TEMPLATE_REGISTROS)
+    assert len(regs_c) == len(main.TEMPLATE_REGISTROS)
+    datas = [r["data"] for r in regs_j]
+    assert datas == [r["data"] for r in main.TEMPLATE_REGISTROS]
+    print(f"  ✓ template JSON e CSV re-parseiam para {len(regs_j)} registros")
+
+
+def test_parse_importacao_valida_erros():
+    # data obrigatória
+    for entrada in [
+        '[{"entrada": "07:45"}]',
+        '[{"data": "01/02/2026", "entrada": "07:45"}]',
+        '[{"data": "2026-08-24", "entrada": "25:99"}]',
+        '{"registros": {}}',
+        'não é json nem csv válido {{{',
+    ]:
+        try:
+            main.parse_importacao(entrada)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"deveria ter falhado em: {entrada!r}")
+    print("  ✓ parse_importacao rejeita 5 entradas inválidas")
+
+
+def test_aplicar_importacao_merge_e_replace():
+    existentes = [
+        {"data": "2026-08-24", "entrada": "07:00"},
+        {"data": "2026-08-25", "entrada": "07:00"},
+    ]
+    novos = [
+        {"data": "2026-08-25", "entrada": "07:45"},  # overrides
+        {"data": "2026-08-26", "entrada": "07:45"},  # novo
+    ]
+    merged = main.aplicar_importacao(existentes, novos, substituir=False)
+    assert len(merged) == 3
+    assert next(r for r in merged if r["data"] == "2026-08-25")["entrada"] == "07:45"
+    assert next(r for r in merged if r["data"] == "2026-08-24")["entrada"] == "07:00"
+    print("  ✓ merge por data (novos vencem, mantém antigos)")
+
+    replaced = main.aplicar_importacao(existentes, novos, substituir=True)
+    assert len(replaced) == 2
+    assert {r["data"] for r in replaced} == {"2026-08-25", "2026-08-26"}
+    print("  ✓ substituir descarta antigos")
+
+
+def _abrir_aba_ajustes(page):
+    nav = page.navigation_bar
+    ev = MagicMock()
+    ev.control.selected_index = 2  # Ajustes
+    nav.on_change(ev)
+
+
+def test_baixar_template_grava_arquivos():
+    """Simula clique em 'Baixar template' e confere que os dois
+    arquivos foram salvos na pasta Documentos (mockada via HOME)."""
+    fake_home = Path(_TMP.name) / "home"
+    (fake_home / "Documents").mkdir(parents=True, exist_ok=True)
+    old_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(fake_home)
+    try:
+        page = _fake_page()
+        main.main(page)
+        _abrir_aba_ajustes(page)
+        botao = _achar_botao_por_label(page, "Baixar template")
+        assert botao is not None, "botão 'Baixar template' não encontrado"
+        botao.on_click(MagicMock())
+        j = fake_home / "Documents" / "horarios_template.json"
+        c = fake_home / "Documents" / "horarios_template.csv"
+        assert j.exists(), f"não gerou {j}"
+        assert c.exists(), f"não gerou {c}"
+        assert '"registros"' in j.read_text(encoding="utf-8")
+        print(f"  ✓ template salvo em {j.parent}")
+    finally:
+        if old_home is not None:
+            os.environ["HOME"] = old_home
+
+
+def test_importar_via_carregar_arquivo_grava_registros():
+    """Coloca horarios_import.json na pasta Documentos, abre o modal
+    de importar, clica em 'Carregar arquivo' e depois 'Importar',
+    verifica que os registros vieram para dentro do state e do storage."""
+    # Isola HOME e storage
+    fake_home = Path(_TMP.name) / "home2"
+    (fake_home / "Documents").mkdir(parents=True, exist_ok=True)
+    old_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(fake_home)
+    # storage também isolado neste subteste
+    tmp_storage = Path(_TMP.name) / "storage_import"
+    tmp_storage.mkdir(parents=True, exist_ok=True)
+    os.environ["FLET_APP_STORAGE_DATA"] = str(tmp_storage)
+    (tmp_storage / "horarios_pj").mkdir(parents=True, exist_ok=True)
+    (tmp_storage / "horarios_pj" / "registros.json").write_text("[]",
+                                                                encoding="utf-8")
+
+    conteudo = json.dumps({"registros": [
+        {"data": "2026-08-24", "entrada": "07:45", "pausa_inicio": "11:00",
+         "pausa_fim": "12:30", "saida": "17:30", "observacao": ""},
+        {"data": "2026-08-25", "entrada": "07:50", "pausa_inicio": "11:00",
+         "pausa_fim": "12:30", "saida": "18:15", "observacao": "extra"},
+    ]}, ensure_ascii=False)
+    (fake_home / "Documents" / "horarios_import.json").write_text(
+        conteudo, encoding="utf-8")
+
+    try:
+        page = _fake_page()
+        main.main(page)
+        _abrir_aba_ajustes(page)
+        botao_importar = _achar_botao_por_label(page, "Importar registros")
+        assert botao_importar is not None
+        botao_importar.on_click(MagicMock())
+        # último AlertDialog no overlay
+        dlgs = [c for c in page.overlay if isinstance(c, ft.AlertDialog)]
+        assert dlgs, "modal de importar não foi aberto"
+        dlg = dlgs[-1]
+        # actions: [Carregar arquivo, Cancelar, Importar]
+        assert len(dlg.actions) == 3
+        carregar, _cancel, confirmar = dlg.actions
+        carregar.on_click(MagicMock())
+        confirmar.on_click(MagicMock())
+
+        # storage precisa refletir os 2 novos registros
+        gravados = json.loads(
+            (tmp_storage / "horarios_pj" / "registros.json").read_text("utf-8")
+        )
+        datas = {r["data"] for r in gravados}
+        assert {"2026-08-24", "2026-08-25"}.issubset(datas), gravados
+        print(f"  ✓ importou {len(gravados)} registro(s) do arquivo")
+    finally:
+        if old_home is not None:
+            os.environ["HOME"] = old_home
+        os.environ["FLET_APP_STORAGE_DATA"] = _TMP.name
+
+
+def _achar_botao_por_label(page, texto):
+    """No Flet 0.86 o texto do botão fica em .content (string ou controle)."""
+    achado = []
+
+    def walk(ctrl):
+        if getattr(ctrl, "on_click", None):
+            # texto direto no botão
+            for attr in ("text", "label", "content"):
+                v = getattr(ctrl, attr, None)
+                if isinstance(v, str) and v == texto:
+                    achado.append(ctrl)
+                    return
+                if hasattr(v, "value") and getattr(v, "value", None) == texto:
+                    achado.append(ctrl)
+                    return
+        for attr in ("content", "controls", "actions"):
+            child = getattr(ctrl, attr, None)
+            if child is None:
+                continue
+            if isinstance(child, (list, tuple)):
+                for c in child:
+                    walk(c)
+            else:
+                walk(child)
+
+    for c in page.controls:
+        walk(c)
+    return achado[0] if achado else None
+
+
+import flet as ft  # para checagem de tipo AlertDialog
+
+
 if __name__ == "__main__":
     testes = [
         ("core calcula corretamente", test_core_calcula_corretamente),
         ("parse_hora rejeita inválido", test_parse_hora_rejeita_invalido),
         ("storage isolado no tmp", test_storage_isolado_no_tmp),
         ("boot + cliques não explodem", test_boot_e_cliques_nao_explodem),
+        ("template JSON e CSV são reimportáveis",
+         test_template_json_e_csv_sao_reimportaveis),
+        ("parse_importacao valida erros",
+         test_parse_importacao_valida_erros),
+        ("aplicar_importacao merge/replace",
+         test_aplicar_importacao_merge_e_replace),
+        ("baixar template grava arquivos",
+         test_baixar_template_grava_arquivos),
+        ("importar via 'Carregar arquivo' grava registros",
+         test_importar_via_carregar_arquivo_grava_registros),
     ]
     falhas = 0
     for nome, fn in testes:

@@ -5,6 +5,7 @@ Gerar APK Android: flet build apk  (dentro de mobile_app/)
 """
 
 import csv
+import io
 import json
 import os
 from datetime import date, datetime
@@ -135,6 +136,126 @@ def upsert_registro(registros, novo):
             return
     registros.append(novo)
     registros.sort(key=lambda r: r.get("data", ""))
+
+
+CAMPOS_TEMPLATE = ["data", "entrada", "pausa_inicio", "pausa_fim", "saida",
+                   "observacao"]
+
+TEMPLATE_REGISTROS = [
+    {"data": "2026-08-24", "entrada": "07:45", "pausa_inicio": "11:00",
+     "pausa_fim": "12:30", "saida": "17:30", "observacao": ""},
+    {"data": "2026-08-25", "entrada": "07:50", "pausa_inicio": "11:00",
+     "pausa_fim": "12:30", "saida": "18:15",
+     "observacao": "Reunião fora do horário"},
+    {"data": "2026-08-26", "entrada": "07:45", "pausa_inicio": "11:00",
+     "pausa_fim": "12:30", "saida": "17:30", "observacao": ""},
+]
+
+
+def pasta_documentos() -> Path:
+    """Retorna a melhor pasta para trocar arquivos com o usuário."""
+    home = Path.home()
+    for cand in [home / "Documents", home / "Documentos"]:
+        if cand.exists():
+            return cand
+    # fallback: usa o dir de storage do app
+    return _storage_dir()
+
+
+def gerar_template_json() -> str:
+    return json.dumps({"registros": TEMPLATE_REGISTROS},
+                      indent=2, ensure_ascii=False)
+
+
+def gerar_template_csv() -> str:
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=CAMPOS_TEMPLATE)
+    w.writeheader()
+    for r in TEMPLATE_REGISTROS:
+        w.writerow({k: r.get(k, "") for k in CAMPOS_TEMPLATE})
+    return buf.getvalue()
+
+
+def parse_importacao(texto: str) -> list:
+    """Recebe JSON ou CSV como texto e devolve lista de registros
+    validados. Levanta ValueError com mensagem legível se algo estiver
+    errado."""
+    from horarios_core import parse_hora  # local para permitir import em teste
+
+    texto = (texto or "").strip()
+    if not texto:
+        raise ValueError("Conteúdo vazio.")
+
+    if texto[0] in "{[":
+        try:
+            data = json.loads(texto)
+        except json.JSONDecodeError as ex:
+            raise ValueError(f"JSON inválido: {ex.msg}")
+        if isinstance(data, dict) and "registros" in data:
+            bruto = data["registros"]
+        elif isinstance(data, list):
+            bruto = data
+        else:
+            raise ValueError(
+                "JSON precisa ser lista de registros ou objeto com 'registros'."
+            )
+        if not isinstance(bruto, list):
+            raise ValueError(
+                "'registros' precisa ser uma lista de objetos."
+            )
+    else:
+        try:
+            reader = csv.DictReader(io.StringIO(texto))
+            bruto = list(reader)
+        except Exception as ex:
+            raise ValueError(f"CSV inválido: {ex}")
+        if not bruto:
+            raise ValueError("Nenhum registro encontrado no CSV.")
+
+    saida = []
+    for i, r in enumerate(bruto, 1):
+        if not isinstance(r, dict):
+            raise ValueError(f"Linha {i}: formato inesperado.")
+        data_str = str(r.get("data") or "").strip()
+        if not data_str:
+            raise ValueError(f"Linha {i}: campo 'data' obrigatório.")
+        try:
+            datetime.strptime(data_str, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(
+                f"Linha {i}: data '{data_str}' inválida (use AAAA-MM-DD)."
+            )
+        novo = {"data": data_str}
+        for k in ("entrada", "pausa_inicio", "pausa_fim", "saida"):
+            v = str(r.get(k) or "").strip()
+            if v:
+                try:
+                    parse_hora(v)
+                except ValueError:
+                    raise ValueError(
+                        f"Linha {i} ({data_str}): {k} '{v}' inválido "
+                        "(use HH:MM)."
+                    )
+            novo[k] = v
+        novo["observacao"] = str(r.get("observacao") or "").strip()
+        novo["horas_contrato_override"] = str(
+            r.get("horas_contrato_override") or ""
+        ).strip()
+        saida.append(novo)
+    return saida
+
+
+def aplicar_importacao(registros_existentes, novos, substituir=False):
+    """Mescla (por data, novos vencem) ou substitui a lista inteira.
+    Retorna a nova lista ordenada."""
+    if substituir:
+        base = []
+    else:
+        base = list(registros_existentes)
+    for n in novos:
+        upsert_registro(base, n)
+    base.sort(key=lambda r: r.get("data", ""))
+    return base
 
 
 # ---------------------- Componentes visuais ----------------------
@@ -894,6 +1015,93 @@ def main(page: ft.Page):
         except Exception as ex:
             toast(f"Falha ao exportar: {ex}", ok=False)
 
+    def baixar_template(_):
+        pasta = pasta_documentos()
+        try:
+            (pasta / "horarios_template.json").write_text(
+                gerar_template_json(), encoding="utf-8")
+            (pasta / "horarios_template.csv").write_text(
+                gerar_template_csv(), encoding="utf-8")
+            toast(f"Template salvo em: {pasta}")
+        except Exception as ex:
+            toast(f"Falha ao salvar template: {ex}", ok=False)
+
+    def importar(_):
+        input_tf = ft.TextField(
+            hint_text="Cole aqui o JSON ou CSV…",
+            multiline=True, min_lines=6, max_lines=12,
+            border_color=CLR_BORDER,
+        )
+        chk_substituir = ft.Checkbox(
+            label="Substituir todos os registros existentes",
+            value=False, fill_color=CLR_PRIMARY,
+        )
+        status = ft.Text("", size=12, color=CLR_MUTED)
+        dlg = ft.AlertDialog(modal=True)
+
+        def carregar_arquivo(_):
+            pasta = pasta_documentos()
+            for nome in ("horarios_import.json", "horarios_import.csv",
+                         "horarios_template.json"):
+                p = pasta / nome
+                if p.exists():
+                    try:
+                        input_tf.value = p.read_text(encoding="utf-8")
+                        status.value = f"Carregado: {p}"
+                        status.color = CLR_EXTRA
+                        page.update()
+                    except Exception as ex:
+                        status.value = f"Erro lendo {p}: {ex}"
+                        status.color = CLR_SAIDA
+                        page.update()
+                    return
+            status.value = (f"Coloque um horarios_import.json ou .csv "
+                            f"em {pasta}")
+            status.color = CLR_SAIDA
+            page.update()
+
+        def confirmar(_):
+            try:
+                novos = parse_importacao(input_tf.value or "")
+            except ValueError as ex:
+                status.value = str(ex)
+                status.color = CLR_SAIDA
+                page.update()
+                return
+            state["registros"] = aplicar_importacao(
+                state["registros"], novos,
+                substituir=bool(chk_substituir.value),
+            )
+            salvar_registros(page, state["registros"])
+            atualizar_lista_mes()
+            _sync_dashboard_dia()
+            _fechar(dlg)
+            toast(f"Importado(s) {len(novos)} registro(s).")
+
+        dlg.title = ft.Text("Importar registros")
+        dlg.content = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Text("Cole um JSON ou CSV, ou toque em "
+                            "'Carregar arquivo' para ler "
+                            "horarios_import.json da pasta Documentos.",
+                            size=12, color=CLR_MUTED),
+                    input_tf,
+                    chk_substituir,
+                    status,
+                ],
+                spacing=8,
+                tight=True,
+            ),
+            width=360,
+        )
+        dlg.actions = [
+            ft.TextButton("Carregar arquivo", on_click=carregar_arquivo),
+            ft.TextButton("Cancelar", on_click=lambda e: _fechar(dlg)),
+            ft.FilledButton("Importar", on_click=confirmar),
+        ]
+        _abrir(dlg)
+
     def apagar_tudo(_):
         dlg = ft.AlertDialog(modal=True)
 
@@ -975,14 +1183,24 @@ def main(page: ft.Page):
                         [
                             secao_titulo(ft.Icons.STORAGE_ROUNDED, "Dados"),
                             ft.Text(
-                                "Exporta um JSON e um CSV com todos os "
-                                "registros e o resumo mensal.",
+                                "Exporta ou importa seus registros. "
+                                "O template mostra o formato esperado.",
                                 size=12, color=CLR_MUTED,
                             ),
                             ft.FilledTonalButton(
                                 "Exportar registros",
                                 icon=ft.Icons.FILE_DOWNLOAD_ROUNDED,
                                 on_click=exportar,
+                            ),
+                            ft.FilledTonalButton(
+                                "Importar registros",
+                                icon=ft.Icons.FILE_UPLOAD_ROUNDED,
+                                on_click=importar,
+                            ),
+                            ft.OutlinedButton(
+                                "Baixar template",
+                                icon=ft.Icons.DESCRIPTION_ROUNDED,
+                                on_click=baixar_template,
                             ),
                             ft.OutlinedButton(
                                 "Apagar tudo",
