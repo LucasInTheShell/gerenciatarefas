@@ -110,9 +110,7 @@ def main(page: ft.Page):
 
     # --------- Snackbar helper ---------
     def toast(msg):
-        page.snack_bar = ft.SnackBar(ft.Text(msg))
-        page.snack_bar.open = True
-        page.update()
+        page.open(ft.SnackBar(ft.Text(msg)))
 
     # ============ ABA HOJE ============
     lbl_data = ft.Text(size=18, weight=ft.FontWeight.BOLD)
@@ -169,10 +167,7 @@ def main(page: ft.Page):
             value=datetime.strptime(state["data_atual"], "%Y-%m-%d"),
             on_change=on_ok,
         )
-        page.overlay.append(dp)
-        page.update()
-        dp.open = True
-        page.update()
+        page.open(dp)
 
     def bater(campo):
         try:
@@ -217,7 +212,7 @@ def main(page: ft.Page):
         toast("Registro limpo.")
 
     def _botao_ponto(label, campo, icon):
-        return ft.ElevatedButton(
+        return ft.Button(
             content=ft.Column(
                 [ft.Icon(icon, size=22), ft.Text(label, size=12)],
                 alignment=ft.MainAxisAlignment.CENTER,
@@ -567,8 +562,7 @@ def main(page: ft.Page):
                 atualizar_lista_mes()
                 sync_campos_do_dia()
                 toast("Todos os registros foram apagados.")
-            dlg.open = False
-            page.update()
+            page.close(dlg)
 
         dlg = ft.AlertDialog(
             modal=True,
@@ -579,9 +573,7 @@ def main(page: ft.Page):
                 ft.TextButton("Apagar", data="sim", on_click=confirmar),
             ],
         )
-        page.overlay.append(dlg)
-        dlg.open = True
-        page.update()
+        page.open(dlg)
 
     aba_config = ft.Container(
         content=ft.Column(
@@ -616,9 +608,9 @@ def main(page: ft.Page):
         selected_index=0,
         expand=True,
         tabs=[
-            ft.Tab(text="Hoje", icon=ft.Icons.TODAY, content=aba_hoje),
-            ft.Tab(text="Mês", icon=ft.Icons.CALENDAR_VIEW_MONTH, content=aba_mes),
-            ft.Tab(text="Ajustes", icon=ft.Icons.SETTINGS, content=aba_config),
+            ft.Tab(label="Hoje", icon=ft.Icons.TODAY, content=aba_hoje),
+            ft.Tab(label="Mês", icon=ft.Icons.CALENDAR_VIEW_MONTH, content=aba_mes),
+            ft.Tab(label="Ajustes", icon=ft.Icons.SETTINGS, content=aba_config),
         ],
     )
 
@@ -631,4 +623,4 @@ def main(page: ft.Page):
 
 
 if __name__ == "__main__":
-    ft.app(target=main)
+    ft.run(main)
