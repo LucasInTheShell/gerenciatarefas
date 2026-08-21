@@ -524,7 +524,7 @@ def main(page: ft.Page):
                 "config": state["config"],
                 "gerado_em": datetime.now().isoformat(timespec="seconds")}
 
-    def _salvar_arquivo_result(e: ft.FilePickerResultEvent):
+    def _salvar_arquivo_result(e):
         if not e.path:
             return
         try:
