@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Flet / Flutter build artifacts
+mobile_app/build/
+mobile_app/.flet/
+mobile_app/storage/
+mobile_app/.dart_tool/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Dados locais gerados pelo app desktop
+horarios.json
+config_horarios.json
+horarios_export.json
+horarios_export.xlsx
