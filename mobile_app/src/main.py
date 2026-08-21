@@ -179,10 +179,44 @@ def main(page: ft.Page):
         "mes_atual": hoje_iso()[:7],
     }
 
-    # ---- Toast ----
+    # ---- Compat helpers p/ Flet 0.80 (page.open não existe) ----
+    def _abrir(ctrl):
+        """Abre SnackBar / Dialog / Picker de forma compatível."""
+        m = getattr(page, "open", None)
+        if callable(m):
+            try:
+                m(ctrl)
+                return
+            except Exception:
+                pass
+        try:
+            if ctrl not in page.overlay:
+                page.overlay.append(ctrl)
+        except Exception:
+            page.overlay.append(ctrl)
+        try:
+            ctrl.open = True
+        except Exception:
+            pass
+        page.update()
+
+    def _fechar(ctrl):
+        m = getattr(page, "close", None)
+        if callable(m):
+            try:
+                m(ctrl)
+                return
+            except Exception:
+                pass
+        try:
+            ctrl.open = False
+        except Exception:
+            pass
+        page.update()
+
     def toast(msg, ok=True):
         cor = CLR_EXTRA if ok else CLR_SAIDA
-        page.open(ft.SnackBar(
+        _abrir(ft.SnackBar(
             content=ft.Text(msg, color="#0B0F19", weight=ft.FontWeight.BOLD),
             bgcolor=cor,
             behavior=ft.SnackBarBehavior.FLOATING,
@@ -223,7 +257,8 @@ def main(page: ft.Page):
     )
 
     # ------------- botões-cartão de ponto -------------
-    time_fields = {}  # campo -> TextField editável
+    time_lbls = {}     # campo -> Text (mostrando o horário atual)
+    time_hints = {}    # campo -> Text (mostrando o padrão em cinza)
 
     def _cor_por_campo(campo):
         return {
@@ -257,88 +292,110 @@ def main(page: ft.Page):
         salvar_registros(page, state["registros"])
         _sync_dashboard_dia()
 
-    def _alterar_valor(campo, valor):
+    def _alterar_valor(campo, valor, mostrar_toast=False):
         valor = (valor or "").strip()
         if valor:
             try:
                 parse_hora(valor)
             except ValueError as ex:
                 toast(str(ex), ok=False)
-                return
+                return False
         reg = registro_do_dia()
         reg[campo] = valor
         upsert_registro(state["registros"], reg)
         salvar_registros(page, state["registros"])
-        # atualiza o campo visualmente
-        tf = time_fields[campo]
-        if tf.value != valor:
-            tf.value = valor
         _sync_dashboard_dia()
         atualizar_lista_mes()
+        if mostrar_toast:
+            toast(f"{_label_por_campo(campo)}: {valor or '(vazio)'}")
+        return True
+
+    def editar_manual(campo):
+        """Modal para editar/limpar o horário manualmente."""
+        atual = registro_do_dia().get(campo, "") or ""
+        padrao = state["config"]["horarios_padrao"].get(campo, "")
+        tf = ft.TextField(
+            value=atual,
+            hint_text=padrao or "HH:MM",
+            border_color=CLR_BORDER,
+            keyboard_type=ft.KeyboardType.DATETIME,
+            autofocus=True,
+        )
+        dlg = ft.AlertDialog(modal=True)
+
+        def ok(_):
+            if _alterar_valor(campo, tf.value, mostrar_toast=True):
+                _fechar(dlg)
+
+        def limpar(_):
+            _alterar_valor(campo, "", mostrar_toast=True)
+            _fechar(dlg)
+
+        dlg.title = ft.Text(f"Editar {_label_por_campo(campo)}")
+        dlg.content = ft.Container(content=tf, width=280)
+        dlg.actions = [
+            ft.TextButton("Cancelar", on_click=lambda e: _fechar(dlg)),
+            ft.TextButton("Limpar", on_click=limpar,
+                          style=ft.ButtonStyle(color=CLR_SAIDA)),
+            ft.FilledButton("Salvar", on_click=ok),
+        ]
+        _abrir(dlg)
 
     def cartao_ponto(campo):
         cor = _cor_por_campo(campo)
         icon = _icone_por_campo(campo)
         rotulo = _label_por_campo(campo)
+        padrao = state["config"]["horarios_padrao"].get(campo, "--:--")
 
-        tf = ft.TextField(
-            value="",
-            hint_text=state["config"]["horarios_padrao"].get(campo, "--:--"),
-            border=ft.InputBorder.NONE,
-            text_size=22,
-            text_style=ft.TextStyle(weight=ft.FontWeight.BOLD, color=CLR_TEXT),
-            hint_style=ft.TextStyle(color=CLR_MUTED,
-                                    weight=ft.FontWeight.W_500),
-            content_padding=ft.Padding(left=0, right=0, top=6, bottom=0),
-            on_blur=lambda e: _alterar_valor(campo, e.control.value),
-            on_submit=lambda e: _alterar_valor(campo, e.control.value),
+        lbl = ft.Text("--:--", size=26, weight=ft.FontWeight.BOLD,
+                      color=CLR_MUTED)
+        hint = ft.Text(f"padrão {padrao}", size=10, color=CLR_MUTED)
+        time_lbls[campo] = lbl
+        time_hints[campo] = hint
+
+        play_btn = ft.Container(
+            content=ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=26,
+                            color="#FFFFFF"),
+            width=44, height=44,
+            border_radius=999,
+            bgcolor=cor,
+            alignment=ft.Alignment.CENTER,
         )
-        time_fields[campo] = tf
 
-        botao_agora = ft.Container(
+        card_ctrl = ft.Container(
             content=ft.Row(
                 [
-                    ft.Icon(ft.Icons.ACCESS_TIME_ROUNDED, size=14, color=cor),
-                    ft.Text("agora", size=11, color=cor,
-                            weight=ft.FontWeight.BOLD),
-                ],
-                spacing=4,
-                tight=True,
-            ),
-            padding=ft.Padding(left=8, right=8, top=4, bottom=4),
-            border_radius=999,
-            bgcolor=cor + "22",
-            on_click=lambda e: bater(campo),
-            ink=True,
-            tooltip="Registrar horário atual",
-        )
-
-        return card(
-            ft.Column(
-                [
-                    ft.Row(
-                        [
-                            ft.Container(
-                                content=ft.Icon(icon, size=16, color=cor),
-                                padding=6,
-                                border_radius=999,
-                                bgcolor=cor + "22",
-                            ),
-                            ft.Text(rotulo, size=13, color=CLR_TEXT,
-                                    weight=ft.FontWeight.W_600),
-                            ft.Container(expand=True),
-                            botao_agora,
-                        ],
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ft.Container(
+                        content=ft.Icon(icon, size=18, color=cor),
+                        padding=10,
+                        border_radius=999,
+                        bgcolor=cor + "22",
                     ),
-                    tf,
+                    ft.Column(
+                        [
+                            ft.Text(rotulo, size=12, color=CLR_MUTED,
+                                    weight=ft.FontWeight.W_600),
+                            lbl,
+                            hint,
+                        ],
+                        spacing=0,
+                        expand=True,
+                    ),
+                    play_btn,
                 ],
-                spacing=2,
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=12,
-            bg=CLR_SURFACE_2,
+            padding=14,
+            border_radius=14,
+            bgcolor=CLR_SURFACE_2,
+            border=borda(),
+            on_click=lambda e: bater(campo),
+            on_long_press=lambda e: editar_manual(campo),
+            ink=True,
+            tooltip="Toque para bater · segure para editar",
         )
+        return card_ctrl
 
     cartao_entrada = cartao_ponto("entrada")
     cartao_pausa = cartao_ponto("pausa_inicio")
@@ -356,9 +413,12 @@ def main(page: ft.Page):
         lbl_extras_dia.value = fmt_horas(c["horas_extras"])
         lbl_data.value = data_por_extenso(state["data_atual"])
         lbl_data_sub.value = "Toque no calendário para trocar de data"
-        for k, tf in time_fields.items():
-            tf.value = reg.get(k, "") or ""
-            tf.hint_text = state["config"]["horarios_padrao"].get(k, "--:--")
+        for k, lbl in time_lbls.items():
+            valor = reg.get(k, "") or ""
+            lbl.value = valor if valor else "--:--"
+            lbl.color = CLR_TEXT if valor else CLR_MUTED
+            padrao = state["config"]["horarios_padrao"].get(k, "")
+            time_hints[k].value = f"padrão {padrao}" if padrao else ""
         campo_obs.value = reg.get("observacao", "") or ""
         page.update()
 
@@ -374,7 +434,7 @@ def main(page: ft.Page):
             value=datetime.strptime(state["data_atual"], "%Y-%m-%d"),
             on_change=on_ok,
         )
-        page.open(dp)
+        _abrir(dp)
 
     def preencher_padrao(_):
         cfg = state["config"]["horarios_padrao"]
@@ -844,7 +904,7 @@ def main(page: ft.Page):
                 atualizar_lista_mes()
                 _sync_dashboard_dia()
                 toast("Todos os registros foram apagados.")
-            page.close(dlg)
+            _fechar(dlg)
 
         dlg.title = ft.Text("Apagar tudo?")
         dlg.content = ft.Text("Isso remove todos os registros salvos "
@@ -858,7 +918,7 @@ def main(page: ft.Page):
                 style=ft.ButtonStyle(bgcolor=CLR_SAIDA, color="#FFFFFF"),
             ),
         ]
-        page.open(dlg)
+        _abrir(dlg)
 
     aba_config = ft.Container(
         content=ft.Column(
